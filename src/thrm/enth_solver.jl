@@ -339,11 +339,13 @@ function calc_enth_column!(enth_col::AbstractVector{Float64},
                                               L_ice)
         end
 
-        # Q_ice_b: Fortran uses T-gradient × kt (line 707), not enth.
+        # Q_ice_b: heat flux into the ice, positive upward as in the temp
+        # solver and `_calc_bmb_grounded`. From the T-gradient × kt (as
+        # Fortran without `enth_Q_ice_b`), not from enth.
         local Q_ice_b_now::Float64
         if H_ice > 0.0
             dz_base     = H_ice * (zeta_aa[2] - zeta_aa[1])
-            Q_ice_b_now = kt_col[1] * (T_col[2] - T_col[1]) / dz_base
+            Q_ice_b_now = -kt_col[1] * (T_col[2] - T_col[1]) / dz_base
         else
             Q_ice_b_now = 0.0
         end

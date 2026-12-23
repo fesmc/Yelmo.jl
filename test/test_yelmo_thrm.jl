@@ -590,3 +590,49 @@ end
     # At steady state Q_ice_b ≈ Q_b (the applied flux, within 5%).
     @test isapprox(Q_ice_b_out, Q_b; rtol=0.05)
 end
+
+@testset "thrm/enth: Q_ice_b positive into the ice, as in the temp solver" begin
+    # Cold column, heat entering at the base: at steady state the enthalpy
+    # solver must return the applied flux with a plus sign. With water at
+    # the base (T = T_pmp), the melt must be what is left of Q_b after the
+    # conduction into the ice.
+    Nz_int = 8
+    zeta_aa, zeta_ac = _build_path_b_zeta(Nz_int)
+    dzeta_a, dzeta_b = _build_dzeta(zeta_aa, zeta_ac)
+    T_srf    = 250.0
+    T0       = TEST_T0
+    sec_year = 31536000.0
+    L_ice    = 3.34e5
+    Q_b      = 80.0   # mW/m² basal heat flux
+
+    function run_enth(H_ice, H_w, dt, nsteps)
+        T_col     = fill(T_srf, Nz_int)
+        H_w > 0 && (T_col[1] = T0)
+        cp_col    = fill(TEST_CP, Nz_int)
+        enth_col  = T_col .* TEST_CP
+        omega_col = zeros(Nz_int)
+        scratch   = _alloc_full_scratch(Nz_int)
+        local Q_ice_b, bmb_grnd
+        for _ in 1:nsteps
+            Q_ice_b, bmb_grnd, _ = Yelmo.calc_enth_column!(
+                enth_col, T_col, omega_col, fill(T0, Nz_int), cp_col, fill(TEST_KT_K, Nz_int),
+                zeros(Nz_int), zeros(Nz_int + 1), zeros(Nz_int),
+                Q_b, 0.0, T_srf, T0,
+                H_ice, H_w, 1.0, 0.0,
+                zeta_aa, zeta_ac, dzeta_a, dzeta_b,
+                0.0, 0.01, T0, TEST_RHO, 1000.0, L_ice, sec_year, dt,
+                scratch...)
+        end
+        conduction = -TEST_KT_K * (T_col[2] - T_col[1]) / (H_ice * (zeta_aa[2] - zeta_aa[1])) / sec_year * 1e3
+        return Q_ice_b, bmb_grnd, conduction
+    end
+
+    Q_ice_b, bmb_grnd, conduction = run_enth(200.0, 0.0, 50.0, 300)      # cold base, flux condition
+    @test isapprox(Q_ice_b, Q_b; rtol=0.05)
+    @test bmb_grnd == 0.0
+
+    Q_ice_b, bmb_grnd, conduction = run_enth(2000.0, 1.0, 200.0, 600)    # temperate base with water
+    @test conduction > 0
+    @test Q_ice_b ≈ conduction
+    @test bmb_grnd ≈ -(Q_b - conduction) * 1e-3 * sec_year / (TEST_RHO * L_ice)
+end
